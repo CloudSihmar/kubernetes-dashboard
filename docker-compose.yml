@@ -1,0 +1,65 @@
+version: '3.8'
+
+services:
+  # PostgreSQL Database
+  postgres:
+    image: postgres:16-alpine
+    container_name: k8s-dashboard-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-k8s_dashboard}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-changeme123}
+      POSTGRES_DB: ${POSTGRES_DB:-k8s_dashboard}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    networks:
+      - k8s-dashboard-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-k8s_dashboard}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # K8s Multi-Dashboard Aggregator Application
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: k8s-dashboard-app
+    restart: unless-stopped
+    ports:
+      - "${APP_PORT:-5000}:5000"
+    environment:
+      NODE_ENV: production
+      # Database connection
+      DATABASE_URL: postgresql://${POSTGRES_USER:-k8s_dashboard}:${POSTGRES_PASSWORD:-changeme123}@postgres:5432/${POSTGRES_DB:-k8s_dashboard}
+      PGHOST: postgres
+      PGPORT: 5432
+      PGUSER: ${POSTGRES_USER:-k8s_dashboard}
+      PGPASSWORD: ${POSTGRES_PASSWORD:-changeme123}
+      PGDATABASE: ${POSTGRES_DB:-k8s_dashboard}
+      # Session secret (change this in production!)
+      SESSION_SECRET: ${SESSION_SECRET:-change-this-secret-in-production}
+      # Encryption key for K8s tokens (auto-generated if not provided)
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - k8s-dashboard-network
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('http').get('http://localhost:5000/api/health', (r) => {process.exit(r.statusCode === 200 ? 0 : 1)})"]
+      interval: 30s
+      timeout: 10s
+      start_period: 40s
+      retries: 3
+
+networks:
+  k8s-dashboard-network:
+    driver: bridge
+
+volumes:
+  postgres_data:
+    driver: local
